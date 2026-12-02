@@ -1,11 +1,66 @@
-# KBO Pitcher Data Analysis
+# KBO 투수 평가 지표 PAI
 
-- 웹 대시보드: https://kbo-pitcher-data-analysis.streamlit.app/
+삼진·볼넷·홈런을 중심으로 투수를 평가하는 FIP에 피안타 기록을 얼마나 반영하면 실제 투수 성적을 더 잘 설명할 수 있을까? KBO 시즌 기록으로 두 지표의 가중치를 추정하고, 투수별 순위와 모델 비교 결과를 Streamlit 대시보드로 구현했다.
 
-투수-타자 맞대결 시뮬레이터를 기반으로 한 PAI(Pitcher Assessment Index) 개발 프로젝트입니다. 초기 가중치와 최적화된 가중치 모델을 비교하여 ERA* 예측력을 향상시키고, 2025년 데이터를 통해 실전 예측력을 검증합니다.
+**2025 시즌 결과**　보정FIP와 보정피안타의 비중을 70 대 30에서 34 대 66으로 바꾸자, PAI와 같은 시즌의 보정 평균자책점(ERA\*) 간 상관계수가 **0.7744에서 0.8188로** 높아졌다.
 
-PAI-Simulator: Machine Learning-Based Pitcher Assessment Index
-A data-driven project to quantify pitcher value through a Pitcher-Batter Matchup Simulator and machine learning-based weight optimization. 
+[대시보드 열기](https://kbo-pitcher-data-analysis.streamlit.app/) · [가중치 분석 코드](weight_analysis.py) · [2025 시즌 검증 코드](compare_2025.py)
 
-Project Overview
-The PAI (Pitcher Assessment Index) project aims to develop a comprehensive metric for pitchers, similar to wRC+ for batters. By simulating matchups based on KBO (Korea Baseball Organization) data, we derived optimized weights for pitching events to provide a more accurate evaluation of a pitcher's true skill.
+## 기간과 역할
+
+2025.01 ~ 2025.10 · 2인 졸업프로젝트 · Python, pandas, NumPy, scikit-learn, Streamlit
+
+| 팀원 | 기여 |
+| --- | --- |
+| 권민서 | 팀원이 제안한 여러 분석 주제 중 투수 평가에 집중하는 방향을 제안했다. 분석용 데이터 처리, 가중치 모델링, 투타 맞대결 시뮬레이터 구현, 모델 비교와 대시보드 배포를 담당했다. |
+| 박석준 | 프로젝트 아이디어를 제안하고 유사 사례를 조사했다. KBO 기록을 수집해 1차 가공하고 시뮬레이터 검증에 참여했다. |
+
+## 지표를 어떻게 설계했나
+
+**출발점.** 평균자책점에는 팀 수비의 영향이 포함된다. 한편 FIP는 인플레이 타구가 안타로 이어진 결과를 충분히 담지 않는다. 수비 영향을 줄이려는 취지에서 보정FIP에 70%, 보정피안타에 30%를 주고 이 비율을 비교 기준으로 삼았다.
+
+**가중치 추정.** 같은 두 지표를 입력으로 쓰되, 팀 성과와 개인 성과를 각각 설명하는 선형회귀를 학습했다. 모델마다 두 회귀계수의 절댓값 합이 1이 되도록 환산한 뒤, 두 모델의 비중을 평균했다.
+
+| 회귀 대상 | 관측 단위와 포함 조건 | 보정FIP | 보정피안타 |
+| --- | --- | ---: | ---: |
+| 팀 승률 | 팀·시즌별 투수 지표 평균, 합산 1,000이닝 이상 | 약 36% | 약 64% |
+| 개인 ERA\* | 투수·시즌별 기록, 50이닝 이상 | 약 32% | 약 68% |
+| 두 결과의 평균 | 두 모델에 동일한 비중 적용 | 33.71% | 66.29% |
+
+**시뮬레이터의 역할.** PAI는 두 보정 지표의 가중합으로 먼저 결정된다. 시뮬레이터는 시즌 평균 타자 OPS와 PAI를 안타 확률에 반영한다. 같은 타격 환경에서는 PAI가 높을수록 상대의 안타 확률이 낮아진다. 확률을 0.150~0.450 범위로 제한한 뒤 투수별 1,000회 맞대결의 안타·아웃 수를 생성한다. [확률 계산](simulator.py) · [회귀 가중치 적용](simulator_optimized.py)
+
+## 2025 시즌에서 무엇이 달라졌나
+
+2025년 30이닝 이상, ERA\*가 양수인 투수 기록 138건에 두 공식을 적용했다. 각 공식이 산출한 PAI와 실제 ERA\* 사이의 피어슨 상관계수를 비교했다.
+
+| 모델 | 2025년 검증에 사용한 산식 | ERA\*와의 상관계수 |
+| --- | --- | ---: |
+| 초기 가설 | 0.70 × 보정FIP + 0.30 × 보정피안타 | 0.7744 |
+| 회귀 결과를 반올림한 모델 | 0.34 × 보정FIP + 0.66 × 보정피안타 | **0.8188** |
+
+![2025 시즌 투수별 PAI와 ERA* 산점도. 왼쪽은 초기 가중치, 오른쪽은 회귀로 정한 가중치.](prediction_validation_2025.png)
+
+피안타에 더 큰 비중을 준 모델에서 상관계수가 0.0444 높았다. 이 비교가 측정한 것은 **같은 시즌 기록을 얼마나 잘 설명하는가**이다. 다음 시즌 성적을 예측하는 성능은 별도 검증이 필요하며, 보정피안타에는 팀 수비의 영향도 남아 있다.
+
+## 대시보드 둘러보기
+
+- **PAI 랭킹 대시보드**에서 연도를 고르고 선수 이름을 검색하면 해당 시즌의 PAI와 주요 기록을 확인하고 CSV로 내려받을 수 있다.
+- **모델 성능 비교**에서 두 가중치를 적용했을 때 투수들의 점수 분포가 어떻게 바뀌는지 볼 수 있다.
+- **2025년 예측력 검증**에서 2025년 표본의 산점도와 상관계수를 확인할 수 있다.
+
+## 로컬 실행
+
+저장소 루트에서 아래 명령을 실행한다. 대시보드는 저장소에 포함된 분석 결과 CSV와 엑셀 데이터를 읽는다.
+
+```bash
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+가중치 추정과 2025 시즌 비교를 직접 재현하려면 같은 위치에서 실행한다.
+
+```bash
+python -m pip install numpy scikit-learn matplotlib seaborn
+python weight_analysis.py
+python compare_2025.py
+```
