@@ -3,6 +3,8 @@ import pandas as pd
 from PIL import Image
 import os
 
+from ranking_api import fetch_rankings, fetch_seasons
+
 # --- 페이지 설정 ---
 st.set_page_config(
     page_title="KBO 투수 평가 대시보드",
@@ -85,7 +87,17 @@ page = st.sidebar.radio("페이지 선택", ["프로젝트 소개", "PAI 랭킹 
 
 # --- 페이지별 콘텐츠 ---
 
-if page in ["프로젝트 소개", "PAI 랭킹 대시보드", "모델 성능 비교"]:
+@st.cache_data(ttl=60)
+def load_api_seasons(api_url):
+    return fetch_seasons(api_url)
+
+
+@st.cache_data(ttl=60)
+def load_api_rankings(api_url, season, name):
+    return fetch_rankings(api_url, season, name)
+
+
+if page == "모델 성능 비교":
     df = load_data()
     if df is None:
         st.stop()
@@ -125,45 +137,61 @@ elif page == "PAI 랭킹 대시보드":
     st.title("PAI 랭킹 대시보드")
     st.markdown("연도, 팀, 선수별 PAI 랭킹 및 주요 스탯")
 
-    if df is not None:
-        # --- 필터링 옵션 ---
-        st.sidebar.markdown("---")
-        st.sidebar.header("랭킹 필터")
-        
-        # 연도 필터
-        sorted_years = sorted(df['연도'].unique(), reverse=True)
-        selected_year = st.sidebar.selectbox("연도 선택", sorted_years)
+    api_url = os.environ.get("CAPSTONE_API_URL", "").strip()
+    if api_url:
+        try:
+            sorted_years = load_api_seasons(api_url)
+        except (OSError, ValueError, TypeError):
+            st.error("랭킹 API에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+            st.stop()
+    else:
+        df = load_data()
+        if df is None:
+            st.stop()
+        sorted_years = sorted(df["연도"].unique(), reverse=True)
+    if not sorted_years:
+        st.info("조회할 수 있는 시즌 기록이 없습니다.")
+        st.stop()
 
-        # 선수 검색
-        player_name = st.sidebar.text_input("선수명 검색 (일부만 입력해도 가능)")
-        
-        # 데이터 필터링
-        filtered_df = df[df['연도'] == selected_year]
+    st.sidebar.markdown("---")
+    st.sidebar.header("랭킹 필터")
+    selected_year = st.sidebar.selectbox("연도 선택", sorted_years)
+    player_name = st.sidebar.text_input("선수명 검색 (일부만 입력해도 가능)", max_chars=100).strip()
+
+    if api_url:
+        try:
+            filtered_df = pd.DataFrame(load_api_rankings(api_url, selected_year, player_name))
+        except (OSError, ValueError, KeyError, TypeError):
+            st.error("랭킹 API에서 선수 기록을 가져올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+            st.stop()
+    else:
+        filtered_df = df[df["연도"] == selected_year]
         if player_name:
-            filtered_df = filtered_df[filtered_df['투수명'].str.contains(player_name, case=False, na=False)]
+            filtered_df = filtered_df[filtered_df["투수명"].str.contains(
+                player_name, case=False, na=False, regex=False
+            )]
+        filtered_df = filtered_df.sort_values(by="PAI", ascending=False)
 
-        st.subheader(f"**{selected_year}년 시즌 투수 PAI 랭킹**")
-        
-        # 데이터프레임 표시 (인덱스 제거 및 소수점 정리)
-        st.dataframe(filtered_df.sort_values(by="PAI", ascending=False).reset_index(drop=True).style.format({
-            'PAI': '{:.2f}',
-            'ERA*': '{:.2f}',
-            'PAI_orig': '{:.2f}',
-            'FIP*': '{:.2f}',
-            'K/9': '{:.2f}',
-            'BB/9': '{:.2f}',
-            'HR/9': '{:.2f}',
-            '피OPS': '{:.3f}'
-        }))
+    st.subheader(f"**{selected_year}년 시즌 투수 PAI 랭킹**")
+    if filtered_df.empty:
+        st.info("검색 조건에 맞는 선수 기록이 없습니다.")
+        st.stop()
 
-        # 다운로드 버튼
-        csv = filtered_df.to_csv(index=False).encode('utf-8-sig')
-        st.download_button(
-            label="필터링된 데이터 다운로드 (CSV)",
-            data=csv,
-            file_name=f'{selected_year}_pitcher_rankings.csv',
-            mime='text/csv',
-        )
+    st.dataframe(filtered_df.reset_index(drop=True).style.format({
+        "PAI": "{:.2f}",
+        "ERA*": "{:.2f}",
+        "PAI_orig": "{:.2f}",
+        "FIP*": "{:.2f}",
+        "K/9": "{:.2f}",
+        "BB/9": "{:.2f}",
+        "HR/9": "{:.2f}",
+    }))
+    st.download_button(
+        label="필터링된 데이터 다운로드 (CSV)",
+        data=filtered_df.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"{selected_year}_pitcher_rankings.csv",
+        mime="text/csv",
+    )
 
 # 3. 모델 성능 비교 페이지
 elif page == "모델 성능 비교":
